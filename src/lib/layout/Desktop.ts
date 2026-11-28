@@ -232,18 +232,8 @@ class Desktop {
         this.scrollX = force ? x : this.clampScrollX(x);
         if (this.scrollX !== oldScrollX) {
             this.onLayoutChanged();
-            if (!this.isGestureScrolling()) {
-                this.scrolledByAction = true;
-            }
         }
         this.dirtyScroll = false;
-    }
-
-    // whether the view scrolled since the last call other than by a swipe, which kiri_motion then animates
-    public takeScrolledByAction() {
-        const scrolled = this.scrolledByAction;
-        this.scrolledByAction = false;
-        return scrolled;
     }
 
     public adjustScroll(dx: number, force: boolean) {
@@ -296,7 +286,8 @@ class Desktop {
                 ids.push(String(window.client.kwinClient.internalId));
             }
         }
-        return { scale: this.getRawScale(), ids: ids };
+        // park: how far below its place a parked window is, which kiri_swipe takes off to paint it in view
+        return { scale: this.getRawScale(), ids: ids, park: this.getParkOffset() };
     }
 
     private getRawScale() {
@@ -404,21 +395,9 @@ class Desktop {
     }
 
     private parkTop: number | null = null;
-    // the windows are painted shifted sideways from where they are while the view scrolls (kiri_swipe paints a swipe,
-    // kiri_motion animates a scroll by keys), so a column parked below the screens would be missing from that picture:
-    // nothing is parked while it is painted (World.holdParking)
-    private parkingHeld = false;
-    private scrolledByAction = false;
 
     public getParkOffset() {
-        return this.parkTop === null || this.parkingHeld ? null : this.parkTop - this.tilingArea.y;
-    }
-
-    public holdParking(held: boolean) {
-        if (held !== this.parkingHeld) {
-            this.parkingHeld = held;
-            this.dirty = true;
-        }
+        return this.parkTop === null ? null : this.parkTop - this.tilingArea.y;
     }
 
     private updateParking() {

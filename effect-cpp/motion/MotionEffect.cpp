@@ -317,7 +317,7 @@ QPointF Effect::moveOffset(const WindowState &s, double t) const
         return QPointF();
     }
     const double k = (s.viewMove ? NiriAnim::viewMoveSpring() : NiriAnim::moveSpring()).value((t - s.moveStart) * m_speed);
-    return s.moveFrom * k;
+    return s.moveFrom * k - QPointF(0, s.parkLift);
 }
 
 QSizeF Effect::paintedSize(const WindowState &s, const KWin::RectF &frame, double t) const
@@ -391,12 +391,18 @@ void Effect::onGeometryChanged(KWin::EffectWindow *w, const KWin::RectF &old)
     const QSizeF visualSize = s.resizing ? paintedSize(s, old, t) : old.size();
 
     QPointF newOffset = old.topLeft() - frame.topLeft() + offset;
-    // a column that scrolls into view comes back from where it was parked below the screens: that is the view moving,
-    // so it only slides sideways, at the height it has in view (the script parks a column that scrolls out of view
-    // only once that slide is over, see World.holdParking)
-    const bool parkMove = old.size() == frame.size() && (parked(old) || parked(frame));
+    // a move into or out of the parking place is the view moving: it only slides sideways. A column coming back is painted
+    // at its height in view from the start; one leaving is painted at that height (parkLift) until the slide is over
+    const bool lifted = s.moving && s.parkLift > 0;
+    const bool parkMove = old.size() == frame.size() && (parked(frame) ? !parked(old) || lifted : parked(old));
+    s.parkLift = 0;
     if (parkMove) {
-        newOffset.setY(0);
+        if (parked(frame)) {
+            s.parkLift = -newOffset.y();
+            newOffset.setY(0);
+        } else if (!lifted) {
+            newOffset.setY(0);
+        }
     }
     // a move that is only horizontal and keeps the size is the view moving: horizontal-view-movement; any other is window-movement
     const bool horizontalOnly = parkMove || (std::fabs(old.y() - frame.y()) < 0.5 && old.size() == frame.size());
@@ -408,6 +414,7 @@ void Effect::onGeometryChanged(KWin::EffectWindow *w, const KWin::RectF &old)
         s.moveStart = t;
     } else {
         s.moving = false;
+        s.parkLift = 0;
     }
 
     const double change = std::max(std::fabs(frame.width() - visualSize.width()), std::fabs(frame.height() - visualSize.height()));
