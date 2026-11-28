@@ -120,6 +120,14 @@ static bool offScreen(const KWin::RectF &frame)
     return frame.right() <= screens.left() || frame.left() >= screens.right() + 1 || frame.bottom() <= screens.top() || frame.top() >= screens.bottom() + 1;
 }
 
+// Kiri parks the columns that are out of view below all screens when there is more than one (Desktop.updateParking)
+static bool parked(const KWin::RectF &frame)
+{
+    // y + height: KWin 6.8's Rect::bottom() is that already, 6.7's QRect::bottom() is one less
+    const auto screens = KWin::effects->virtualScreenGeometry();
+    return frame.top() >= screens.y() + screens.height();
+}
+
 bool Effect::animatable(KWin::EffectWindow *w) const
 {
     if (!w->isManaged() || w->isPopupWindow() || w->isLockScreen() || w->isOutline() || w->isSpecialWindow()) {
@@ -382,9 +390,16 @@ void Effect::onGeometryChanged(KWin::EffectWindow *w, const KWin::RectF &old)
     }
     const QSizeF visualSize = s.resizing ? paintedSize(s, old, t) : old.size();
 
-    const QPointF newOffset = old.topLeft() - frame.topLeft() + offset;
+    QPointF newOffset = old.topLeft() - frame.topLeft() + offset;
+    // a column that scrolls into view comes back from where it was parked below the screens: that is the view moving,
+    // so it only slides sideways, at the height it has in view (the script parks a column that scrolls out of view
+    // only once that slide is over, see World.holdParking)
+    const bool parkMove = old.size() == frame.size() && (parked(old) || parked(frame));
+    if (parkMove) {
+        newOffset.setY(0);
+    }
     // a move that is only horizontal and keeps the size is the view moving: horizontal-view-movement; any other is window-movement
-    const bool horizontalOnly = std::fabs(old.y() - frame.y()) < 0.5 && old.size() == frame.size();
+    const bool horizontalOnly = parkMove || (std::fabs(old.y() - frame.y()) < 0.5 && old.size() == frame.size());
     const NiriAnim::Anim &moveAnim = horizontalOnly ? NiriAnim::viewMoveSpring() : NiriAnim::moveSpring();
     if ((std::fabs(newOffset.x()) >= 0.5 || std::fabs(newOffset.y()) >= 0.5) && !moveAnim.isOff()) {
         s.moving = true;

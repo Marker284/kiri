@@ -154,6 +154,63 @@
         inside(c, right(), "the second output is not touched");
     });
 
+    tests.register("Multi-monitor: a swipe parks nothing until its picture is gone", 5, () => {
+        const config = getDefaultConfig();
+        config.gestureScroll = true;
+        config.gestureSettleDuration = 0;
+        const { workspaceMock, world } = setup(config);
+        const clients = workspaceMock.createClientsWithWidths(500, 500, 500, 500);
+        workspaceMock.activeWindow = clients[0];
+        const bottom = 600;
+        const parked = (client: MockKwinClient) => client.getActualFrameGeometry().y >= bottom;
+        Assert.assert(parked(clients[3]), { message: "the last column is parked before the swipe" });
+
+        // the release of the parking waits for kiri_swipe's settle to end
+        MockQmlTimer.deferred = true;
+        try {
+            world.gestureRaw(JSON.stringify({ id: 1, phase: "h", end: false, ev: [[1000, 20], [1010, 20]] }));
+            Assert.assert(clients.every(client => !parked(client)), { message: "kiri_swipe shifts the windows from where they are: none is parked while it paints the swipe" });
+            world.gestureRaw(JSON.stringify({ id: 1, phase: "h", end: true, ev: [] }));
+            Assert.assert(clients.every(client => !parked(client)), { message: "nor while its picture settles after the release" });
+            MockQmlTimer.flush();
+            // out of the view of the strip: its tiling area, like Column.isParked
+            const outOfView = (client: MockKwinClient) => client.getActualFrameGeometry().x >= rectRight(tilingArea) || rectRight(client.getActualFrameGeometry()) <= tilingArea.x;
+            Assert.assert(clients.some(outOfView), { message: "the swipe leaves some column out of the view" });
+            for (const client of clients) {
+                Assert.equal(parked(client), outOfView(client), { message: "once the picture is gone, exactly the columns out of the view are parked again" });
+            }
+        } finally {
+            MockQmlTimer.deferred = false;
+        }
+    });
+
+    tests.register("Multi-monitor: a scroll by keys parks nothing until the slide is over", 5, () => {
+        const { qtMock, workspaceMock } = setup();
+        const clients = workspaceMock.createClientsWithWidths(500, 500, 500, 500);
+        workspaceMock.activeWindow = clients[0];
+        qtMock.fireShortcut("focus-start");
+        const bottom = 600;
+        const parked = (client: MockKwinClient) => client.getActualFrameGeometry().y >= bottom;
+        const outOfView = (client: MockKwinClient) => client.getActualFrameGeometry().x >= rectRight(tilingArea) || rectRight(client.getActualFrameGeometry()) <= tilingArea.x;
+        Assert.assert(parked(clients[3]), { message: "the last column is parked before the scroll" });
+
+        // kiri_motion slides the columns sideways from where they were: one that scrolls out of view has to stay in
+        // place for that, one that scrolls in comes back from its parking place at once
+        MockQmlTimer.deferred = true;
+        try {
+            qtMock.fireShortcut("focus-end");
+            Assert.assert(!parked(clients[3]), { message: "the column scrolled into view is back" });
+            Assert.assert(clients.every(client => !parked(client)), { message: "the column scrolled out of view is not parked while it slides" });
+            MockQmlTimer.flush();
+            Assert.assert(clients.some(outOfView), { message: "the scroll leaves some column out of the view" });
+            for (const client of clients) {
+                Assert.equal(parked(client), outOfView(client), { message: "after the slide, exactly the columns out of the view are parked" });
+            }
+        } finally {
+            MockQmlTimer.deferred = false;
+        }
+    });
+
     tests.register("Multi-monitor: one output only parks nothing", 3, () => {
         const { qtMock, workspaceMock } = init(getDefaultConfig());
         const clients = workspaceMock.createClientsWithWidths(500, 500, 500);

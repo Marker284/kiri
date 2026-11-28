@@ -9,6 +9,8 @@ class World {
     private keyBindingsReleased = false;
     private readonly screenResizedDelayer: Delayer;
     private readonly gestureEndDelayer: Delayer;
+    private readonly parkingReleaseDelayer: Delayer;
+    private readonly parkingHeld = new Set<Desktop>();
     private readonly gestureAnimationTimer: QmlTimer;
     private readonly minSizeTimer: QmlTimer;
     private gestureDesktop: Desktop|null = null;
@@ -86,6 +88,12 @@ class World {
         this.gestureSettleDuration = config.gestureSettleDuration;
         this.gestureDesktopSwitch = config.gestureDesktopSwitch;
         this.gestureEndDelayer = new Delayer(40, () => this.gestureRelease());
+        // the parking comes back once the view's animation is over: kiri_motion's for a scroll by keys, and for a swipe
+        // kiri_swipe's settle, whose spring starts a D-Bus call later than the script's and ends a frame or two after it
+        this.parkingReleaseDelayer = new Delayer(
+            Math.ceil(niriViewAnimation(config, 0, 1, 0).duration * 1000) + 150,
+            () => this.do(() => this.releaseParking()),
+        );
         this.gestureAnimationTimer = initQmlTimer()!;
         this.gestureAnimationTimer.interval = 16;
         this.gestureAnimationTimer.repeat = true;
@@ -429,6 +437,12 @@ class World {
             this.clientManager.refreshRules();
         }
         this.updateOutputBackgrounds();
+        for (const desktop of this.desktopManager.getAllDesktops()) {
+            if (desktop.takeScrolledByAction()) {
+                this.holdParking(desktop);
+                this.parkingReleaseDelayer.run();
+            }
+        }
         if (this.arrangeHeld) {
             return;
         }
@@ -679,6 +693,7 @@ class World {
                     }
                     if (this.gestureVisualId !== swipe.id && currentDesktop.isRawGesture()) {
                         this.gestureVisualId = swipe.id;
+                        this.holdParking(currentDesktop);
                         swipeCall("begin", currentDesktop.getRawVisual());
                     }
                 }
@@ -755,12 +770,14 @@ class World {
         const desktop = this.getGestureDesktop();
         if (desktop === undefined || !desktop.isGestureScrolling()) {
             this.gestureDesktop = null;
+            this.parkingReleaseDelayer.run();
             return;
         }
         let accidental = false;
         this.do(() => { accidental = desktop.gestureScrollAbortIfAccidental(); });
         if (accidental) {
             this.gestureDesktop = null;
+            this.parkingReleaseDelayer.run();
             return;
         }
         const raw = desktop.isRawGesture() ? desktop.getRawRelease() : null;
@@ -811,6 +828,20 @@ class World {
         this.gestureAnimationTimer.stop();
     }
 
+    // a column that the view scrolls out of is parked once it can't be seen any more (Desktop.holdParking)
+    private holdParking(desktop: Desktop) {
+        this.parkingReleaseDelayer.stop();
+        this.parkingHeld.add(desktop);
+        desktop.holdParking(true);
+    }
+
+    private releaseParking() {
+        for (const desktop of this.parkingHeld) {
+            desktop.holdParking(false);
+        }
+        this.parkingHeld.clear();
+    }
+
     private gestureFocusTarget(desktop: Desktop) {
         this.do((clientManager, desktopManager) => {
             const focusedWindow = Workspace.activeWindow === null ? null : clientManager.findTiledWindow(Workspace.activeWindow);
@@ -819,6 +850,7 @@ class World {
     }
 
     private gestureAnimationDone() {
+        this.parkingReleaseDelayer.run();
         this.do((clientManager, desktopManager) => {
             const focusedWindow = Workspace.activeWindow === null ? null : clientManager.findTiledWindow(Workspace.activeWindow);
             const currentDesktop = this.getGestureDesktop();
@@ -849,6 +881,7 @@ class World {
         this.overview.close();
         this.dynamicDesktops.destroy();
         this.gestureEndDelayer.destroy();
+        this.parkingReleaseDelayer.destroy();
         this.gestureAnimationTimer.destroy();
         this.minSizeTimer.destroy();
         this.focusPasser.destroy();
